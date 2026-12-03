@@ -651,7 +651,7 @@
                 decoded.forEach((audio, index) => {
                     for (let i=0;i<audio.length;i++) for (let ch=0;ch<channels;ch++) {
                         const sample = audio.getChannelData(Math.min(ch,audio.numberOfChannels-1))[i];
-                        view.setInt16(44+(frame*channels+ch)*2, Math.max(-1,Math.min(1,sample))*32767, true);
+                        view.setInt16(44+((frame+i)*channels+ch)*2, Math.max(-1,Math.min(1,sample))*32767, true);
                     }
                     frame += audio.length + (index < decoded.length-1 ? silenceFrames : 0);
                 });
