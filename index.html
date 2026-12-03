@@ -544,7 +544,7 @@
                 const limit = Number(elevenUsage.character_limit || 0);
                 const remaining = Math.max(0, limit - used);
                 const reset = elevenUsage.next_character_count_reset_unix ? new Date(elevenUsage.next_character_count_reset_unix * 1000).toLocaleDateString('id-ID') : 'sesuai siklus akun';
-                elevenUsageInfo.textContent = `Paket: ${elevenUsage.tier || '—'} • Terpakai: ${used.toLocaleString('id-ID')} / ${limit.toLocaleString('id-ID')} • Perkiraan sisa: ${remaining.toLocaleString('id-ID')} kredit • Reset: ${reset}. Sisa terbesar di satu akun: ${Math.max(0, ...(elevenUsage.accounts || []).filter(a => a.ok).map(a => a.character_limit - a.character_count)).toLocaleString('id-ID')} (batas naskah sekali generate).`;
+                elevenUsageInfo.textContent = `Paket: ${elevenUsage.tier || '—'} • Terpakai: ${used.toLocaleString('id-ID')} / ${limit.toLocaleString('id-ID')} • Perkiraan sisa: ${remaining.toLocaleString('id-ID')} kredit • Reset: ${reset}. Sisa terbesar di satu akun: ${Math.max(0, ...(elevenUsage.accounts || []).filter(a => a.ok).map(a => a.character_limit - a.character_count)).toLocaleString('id-ID')} (kuota akun terbesar).`;
             } catch (e) {
                 elevenUsageInfo.textContent = 'Kuota belum dapat dibaca: ' + e.message + '. Penggunaan tetap dibatasi oleh ElevenLabs.';
             }
@@ -577,6 +577,42 @@
             refreshElevenUsage();
             return blob;
         }
+        async function elevenLabsTTSWithPool(text, voiceId) {
+            const response = await workerFetch('/api/elevenlabs/tts-pool', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    text, voiceId, modelId: elevenModelSelect.value,
+                    stability: document.getElementById('elevenStability').value,
+                    similarityBoost: document.getElementById('elevenSimilarity').value,
+                    style: document.getElementById('elevenStyle').value,
+                    speed: document.getElementById('elevenSpeed').value,
+                    useSpeakerBoost: document.getElementById('elevenSpeakerBoost').checked,
+                    language: languageSelect.value
+                })
+            });
+            const result = await response.json();
+            if (!response.ok) {
+                const accountDetails = (result.accounts || []).map(a => `Akun ${a.account}: ${a.status || a.error || 'tidak tersedia'}`).join(' • ');
+                throw new Error([result.error || 'ElevenLabs gagal membuat audio.', accountDetails].filter(Boolean).join(' '));
+            }
+            const audioParts = (result.segments || []).map(segment => base64ToBlob(segment.audioBase64, 'audio/mpeg'));
+            if (!audioParts.length) throw new Error('ElevenLabs tidak mengembalikan potongan audio.');
+
+            const report = (result.accounts || [])
+                .filter(a => a.generatedCharacters > 0)
+                .map(a => `Akun ${a.account}: ${a.generatedCharacters.toLocaleString('id-ID')} karakter`)
+                .join(' • ');
+            if (result.completed) {
+                window.__elevenPoolNotice = { text: `Kuota berhasil digabungkan. ${report}`, className: 'text-emerald-600 font-semibold' };
+            } else {
+                window.__elevenPoolNotice = { text: `Audio dibuat sebagian. ${report}. Masih tersisa ${Number(result.remainingCharacters || 0).toLocaleString('id-ID')} karakter karena kuota akun tidak mencukupi.`, className: 'text-amber-600 font-semibold' };
+                window.__elevenPoolRemainingText = result.remainingText || '';
+            }
+            refreshElevenUsage();
+            return await concatMp3BlobsToWav(audioParts);
+        }
+
         async function concatMp3BlobsToWav(blobs) {
             if (blobs.length === 1) return blobs[0];
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -1062,11 +1098,14 @@
             }
 
             window.__elevenFallbackUsed = false;
+            window.__elevenPoolRemainingText = '';
+            window.__elevenPoolNotice = null;
             updateTTSUIState(true); updateStatus('Sedang memproses audio...', 'text-red-500 font-medium');
             try {
                 if (provider === 'elevenlabs') {
                     if (currentMode === 'single') {
-                        wavBlob = await elevenLabsTTS(fullText, voiceSelect.value);
+                        window.__elevenPoolRemainingText = '';
+                        wavBlob = await elevenLabsTTSWithPool(fullText, voiceSelect.value);
                     } else {
                         const items = dialogItems;
                         const audioParts = [];
@@ -1103,6 +1142,11 @@
                     audioPlayer.src = URL.createObjectURL(wavBlob);
                     resultAndHistoryContainer.classList.remove('hidden'); statusMessage.classList.add('hidden'); audioControls.classList.remove('hidden');
                     resultContainer.classList.remove('flex', 'items-center', 'justify-center'); resultContainer.classList.add('block');
+                    if (provider === 'elevenlabs' && currentMode === 'single' && window.__elevenPoolNotice) {
+                        statusMessage.textContent = window.__elevenPoolNotice.text;
+                        statusMessage.className = window.__elevenPoolNotice.className + ' text-xs mt-2';
+                        statusMessage.classList.remove('hidden');
+                    }
                     const b64 = await blobToBase64(wavBlob);
                     let titleText = "Audio Generated";
                     if (currentMode === 'single') titleText = voText.value.substring(0, 30) + '...';
