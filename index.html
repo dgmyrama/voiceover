@@ -647,7 +647,12 @@
             const accountSelect = document.getElementById('elevenAssignAccount');
             if (accountSelect) {
                 const previous = accountSelect.value;
-                accountSelect.innerHTML = accounts.filter(a => a.ok === true).map(a => `<option value="${Number(a.account)}">Akun ${Number(a.account)}</option>`).join('');
+                const creditFactorForSelect = elevenModelSelect.value === 'eleven_flash_v2_5' ? 0.5 : 1;
+                accountSelect.innerHTML = accounts.filter(a => a.ok === true).map(a => {
+                    const creditsLeft = Math.max(0, Number(a.character_limit || 0) - Number(a.character_count || 0));
+                    const charsLeft = Math.floor(creditsLeft / creditFactorForSelect);
+                    return `<option value="${Number(a.account)}">Akun ${Number(a.account)} — sisa ±${charsLeft.toLocaleString('id-ID')} karakter</option>`;
+                }).join('');
                 if ([...accountSelect.options].some(o => o.value === previous)) accountSelect.value = previous;
             }
             const manualParts = getElevenManualAllocations(source);
@@ -662,7 +667,16 @@
                 const counts = {};
                 manualParts.forEach(part => { if(part.account) counts[part.account]=(counts[part.account]||0)+part.text.length; });
                 legend.innerHTML = Object.entries(counts).map(([a,n])=>`<span class="rounded-full px-2 py-1" style="background:rgba(59,130,246,.10);color:${colorFor(a)}">Akun ${a}: ${n.toLocaleString('id-ID')} karakter</span>`).join('') + `<span class="rounded-full px-2 py-1 bg-slate-200 dark:bg-gray-700">Otomatis: ${manualParts.filter(x=>!x.account).reduce((n,x)=>n+x.text.length,0).toLocaleString('id-ID')} karakter</span>`;
-                details.innerHTML = `<div class="font-semibold">${elevenManualRanges.length} bagian dipindahkan secara manual. Bagian lain tetap mengikuti alokasi otomatis.</div>`;
+                const modelFactor = elevenModelSelect.value === 'eleven_flash_v2_5' ? 0.5 : 1;
+                const quotaWarnings = Object.entries(counts).map(([accountNo, assigned]) => {
+                    const account = accounts.find(a => Number(a.account) === Number(accountNo));
+                    const creditsLeft = account ? Math.max(0, Number(account.character_limit || 0) - Number(account.character_count || 0)) : 0;
+                    const charsLeft = Math.floor(creditsLeft / modelFactor);
+                    return assigned > charsLeft
+                      ? `<div class="text-amber-700 dark:text-amber-300 font-semibold">Peringatan: Akun ${accountNo} dialokasikan ${assigned.toLocaleString('id-ID')} karakter, tetapi kuota terakhir hanya ±${charsLeft.toLocaleString('id-ID')}. Worker akan mencoba mengalihkan ke akun lain yang cukup.</div>`
+                      : '';
+                }).filter(Boolean).join('');
+                details.innerHTML = `<div class="font-semibold">${elevenManualRanges.length} bagian dipindahkan secara manual. Bagian lain tetap mengikuti alokasi otomatis.</div>${quotaWarnings}`;
                 status.textContent = `Pembagian manual aktif • ${elevenManualRanges.length} pilihan`;
                 status.className = 'text-[11px] font-semibold text-violet-600';
                 return;
@@ -738,7 +752,10 @@
                 const limit = Number(elevenUsage.character_limit || 0);
                 const remaining = Math.max(0, limit - used);
                 const reset = elevenUsage.next_character_count_reset_unix ? new Date(elevenUsage.next_character_count_reset_unix * 1000).toLocaleDateString('id-ID') : 'sesuai siklus akun';
-                elevenUsageInfo.textContent = `Paket: ${elevenUsage.tier || '—'} • Terpakai: ${used.toLocaleString('id-ID')} / ${limit.toLocaleString('id-ID')} • Perkiraan sisa: ${remaining.toLocaleString('id-ID')} kredit • Reset: ${reset}. Sisa terbesar di satu akun: ${Math.max(0, ...(elevenUsage.accounts || []).filter(a => a.ok).map(a => a.character_limit - a.character_count)).toLocaleString('id-ID')} (kuota akun terbesar).`;
+                const accountRemaining = (elevenUsage.accounts || []).filter(a => a.ok).map(a => Math.max(0, Number(a.character_limit || 0) - Number(a.character_count || 0)));
+                const maxAccountRemaining = Math.max(0, ...accountRemaining);
+                const accountBreakdown = (elevenUsage.accounts || []).filter(a => a.ok).map(a => `Akun ${a.account}: ${Math.max(0, Number(a.character_limit || 0) - Number(a.character_count || 0)).toLocaleString('id-ID')}`).join(' • ');
+                elevenUsageInfo.textContent = `Paket: ${elevenUsage.tier || '—'} • Terpakai gabungan: ${used.toLocaleString('id-ID')} / ${limit.toLocaleString('id-ID')} • Sisa gabungan: ${remaining.toLocaleString('id-ID')} kredit • Sisa terbesar pada satu akun: ${maxAccountRemaining.toLocaleString('id-ID')} kredit • Reset: ${reset}. ${accountBreakdown}`;
             } catch (e) {
                 elevenUsageInfo.textContent = 'Kuota belum dapat dibaca: ' + e.message + '. Penggunaan tetap dibatasi oleh ElevenLabs.';
             }
