@@ -220,6 +220,17 @@
                     <label for="voText" class="block text-xs font-bold uppercase tracking-wider text-red-500 mb-2">4. Naskah Skrip Voice Over</label>
                     <textarea id="voText" rows="5" class="w-full p-4 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-xl text-slate-800 dark:text-gray-200 text-sm focus:ring-2 focus:ring-red-500 outline-none transition resize-y" placeholder="Ketik atau tempelkan teks narasi di sini..." oninput="checkRefinementAvailability()"></textarea>
                     
+                    <div id="elevenAllocationPreview" class="hidden mt-4 rounded-xl border border-violet-200 dark:border-violet-900/60 bg-violet-50/60 dark:bg-violet-950/20 p-3 space-y-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <h4 class="text-xs font-bold text-violet-700 dark:text-violet-300">Pratinjau pembagian akun ElevenLabs</h4>
+                            <span id="elevenAllocationStatus" class="text-[11px] text-slate-500 dark:text-gray-400">Menunggu data kuota...</span>
+                        </div>
+                        <div id="elevenAllocationLegend" class="flex flex-wrap gap-2 text-[11px]"></div>
+                        <div id="elevenAllocationText" class="max-h-48 overflow-y-auto rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-3 text-xs leading-6 whitespace-pre-wrap break-words text-slate-700 dark:text-gray-200">Masukkan naskah untuk melihat pembagian akun.</div>
+                        <div id="elevenAllocationDetails" class="space-y-1 text-[11px] text-slate-600 dark:text-gray-300"></div>
+                        <p class="text-[10px] leading-relaxed text-slate-500 dark:text-gray-400">Warna ini adalah simulasi berdasarkan kuota terakhir yang terbaca, model, dan urutan akun. Hasil aktual dapat berubah jika kuota dipakai di tempat lain atau API menerapkan perhitungan berbeda. Batas aman potongan: 300 karakter.</p>
+                    </div>
+
                     <div class="flex flex-col sm:flex-row justify-between items-center gap-4 mt-4">
                         <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
                             <p class="text-xs text-slate-400 dark:text-gray-500">💡 Maksimal ±2.000 karakter per proses agar hasil audio optimal.</p>
@@ -540,6 +551,101 @@
             const text = currentMode === 'single' ? voText.value.trim() : [...document.querySelectorAll('.text-line-input')].map(x => x.value.trim()).join('');
             const credits = estimateElevenCredits(text);
             elevenEstimate.textContent = `Naskah: ${text.length.toLocaleString('id-ID')} karakter • estimasi ${credits.toLocaleString('id-ID')} kredit (${elevenModelSelect.value === 'eleven_flash_v2_5' ? 'Flash API ±0,5 kredit/karakter' : '±1 kredit/karakter'}). Estimasi, bukan tagihan final.`;
+            updateElevenAllocationPreview();
+        }
+
+        // Simulasikan urutan alokasi yang sama dengan Worker V3 agar pengguna
+        // dapat melihat bagian naskah yang kemungkinan diproses oleh tiap akun.
+        function updateElevenAllocationPreview() {
+            const panel = document.getElementById('elevenAllocationPreview');
+            const textBox = document.getElementById('elevenAllocationText');
+            const legend = document.getElementById('elevenAllocationLegend');
+            const details = document.getElementById('elevenAllocationDetails');
+            const status = document.getElementById('elevenAllocationStatus');
+            if (!panel || !textBox || !legend || !details || !status) return;
+            const isEleven = providerSelect && providerSelect.value === 'elevenlabs' && currentMode === 'single';
+            panel.classList.toggle('hidden', !isEleven);
+            if (!isEleven) return;
+
+            const source = String(voText.value || '').trim();
+            if (!source) {
+                status.textContent = 'Belum ada naskah';
+                legend.innerHTML = '';
+                details.innerHTML = '';
+                textBox.textContent = 'Masukkan naskah untuk melihat pembagian akun.';
+                return;
+            }
+            const accounts = Array.isArray(elevenUsage && elevenUsage.accounts) ? elevenUsage.accounts : [];
+            if (!accounts.length) {
+                status.textContent = 'Kuota belum tersedia';
+                legend.innerHTML = '';
+                details.innerHTML = '';
+                textBox.textContent = source;
+                return;
+            }
+
+            const model = elevenModelSelect.value;
+            const creditFactor = model === 'eleven_flash_v2_5' ? 0.5 : 1;
+            const maxPerRequest = ({ eleven_v4: 10000, eleven_v4_turbo: 10000, eleven_multilingual_v2: 10000, eleven_flash_v2_5: 40000, eleven_v3: 5000 })[model] || 10000;
+            const minChunkCharacters = 300;
+            const colors = [
+                {text:'#15803d',bg:'rgba(34,197,94,.16)',border:'#22c55e'},
+                {text:'#1d4ed8',bg:'rgba(59,130,246,.16)',border:'#3b82f6'},
+                {text:'#a16207',bg:'rgba(234,179,8,.18)',border:'#eab308'},
+                {text:'#9333ea',bg:'rgba(168,85,247,.16)',border:'#a855f7'},
+                {text:'#be123c',bg:'rgba(244,63,94,.14)',border:'#f43f5e'},
+                {text:'#0f766e',bg:'rgba(20,184,166,.16)',border:'#14b8a6'}
+            ];
+            const escapePreview = value => String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+            const findChunk = (remaining, limit) => {
+                if (remaining.length <= limit) return remaining;
+                const sentenceEnd = Math.max(
+                    remaining.lastIndexOf('. ', limit - 1) + 1,
+                    remaining.lastIndexOf('! ', limit - 1) + 1,
+                    remaining.lastIndexOf('? ', limit - 1) + 1,
+                    remaining.lastIndexOf('\n', limit - 1) + 1
+                );
+                let cut = sentenceEnd >= minChunkCharacters ? sentenceEnd : -1;
+                if (cut < minChunkCharacters) {
+                    const wordBoundary = remaining.lastIndexOf(' ', limit);
+                    cut = wordBoundary >= minChunkCharacters ? wordBoundary : limit;
+                }
+                return remaining.slice(0, cut).trim();
+            };
+
+            let remaining = source;
+            const allocations = [];
+            accounts.forEach((account, index) => {
+                if (!remaining.length || !account || account.ok !== true) return;
+                const availableCredits = Math.max(0, Number(account.character_limit || 0) - Number(account.character_count || 0));
+                const availableCharacters = Math.floor(availableCredits / creditFactor);
+                const take = Math.min(remaining.length, maxPerRequest, availableCharacters);
+                if (take > 0 && take < minChunkCharacters && remaining.length > take) return;
+                if (take < 1) return;
+                const chunk = findChunk(remaining, take);
+                if (!chunk) return;
+                const afterChunk = remaining.slice(chunk.length);
+                const nextRemaining = afterChunk.trimStart();
+                const preservedGap = afterChunk.slice(0, afterChunk.length - nextRemaining.length);
+                allocations.push({account:Number(account.account || index + 1), characters:chunk.length, credits:Math.ceil(chunk.length * creditFactor), text:chunk, displayText:chunk + preservedGap, color:colors[index % colors.length]});
+                remaining = nextRemaining;
+            });
+
+            const usedCharacters = allocations.reduce((sum, item) => sum + item.characters, 0);
+            const pendingCharacters = remaining.length;
+            const pieces = allocations.map(item => `<span style="color:${item.color.text};background:${item.color.bg};border-bottom:2px solid ${item.color.border};border-radius:3px;">${escapePreview(item.displayText)}</span>`);
+            if (pendingCharacters) pieces.push(`<span style="color:#64748b;background:rgba(148,163,184,.15);border-bottom:2px dashed #94a3b8;border-radius:3px;">${escapePreview(remaining)}</span>`);
+            textBox.innerHTML = pieces.length ? pieces.join('') : escapePreview(source);
+
+            legend.innerHTML = allocations.map(item => `<span class="inline-flex items-center gap-1 rounded-full px-2 py-1" style="background:${item.color.bg};color:${item.color.text}"><span class="inline-block w-2 h-2 rounded-full" style="background:${item.color.border}"></span>Akun ${item.account}: ${item.characters.toLocaleString('id-ID')} karakter</span>`).join('') + (pendingCharacters ? '<span class="inline-flex items-center gap-1 rounded-full bg-slate-200 dark:bg-gray-700 text-slate-600 dark:text-gray-200 px-2 py-1">Belum teralokasi: ' + pendingCharacters.toLocaleString('id-ID') + ' karakter</span>' : '');
+            details.innerHTML = allocations.map(item => `<div class="flex flex-wrap justify-between gap-2"><span><strong style="color:${item.color.text}">Akun ${item.account}</strong> · ${item.characters.toLocaleString('id-ID')} karakter</span><span>estimasi ${item.credits.toLocaleString('id-ID')} kredit</span></div>`).join('');
+            if (pendingCharacters) {
+                status.textContent = `${usedCharacters.toLocaleString('id-ID')} / ${source.length.toLocaleString('id-ID')} karakter teralokasi`;
+                status.className = 'text-[11px] font-semibold text-amber-600';
+            } else {
+                status.textContent = `${usedCharacters.toLocaleString('id-ID')} / ${source.length.toLocaleString('id-ID')} karakter teralokasi`;
+                status.className = 'text-[11px] font-semibold text-emerald-600';
+            }
         }
         async function refreshElevenUsage() {
             try {
@@ -741,6 +847,7 @@
             } else refreshVoiceControls();
             checkRefinementAvailability();
             updateElevenEstimate();
+            updateElevenAllocationPreview();
         }
 
         const MAX_RETRIES = 5;
