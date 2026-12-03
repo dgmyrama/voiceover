@@ -596,13 +596,19 @@
                     language: languageSelect.value
                 })
             });
-            const result = await response.json();
+            const contentType = response.headers.get('content-type') || '';
+            let result;
+            try { result = await response.json(); }
+            catch { throw new Error(`Worker mengirim respons yang bukan JSON (HTTP ${response.status}, ${contentType || 'tipe tidak diketahui'}). Periksa deployment Worker.`); }
             if (!response.ok) {
-                const accountDetails = (result.accounts || []).map(a => `Akun ${a.account}: ${a.status || a.error || 'tidak tersedia'}`).join(' • ');
-                throw new Error([result.error || 'ElevenLabs gagal membuat audio.', accountDetails].filter(Boolean).join(' '));
+                const accountDetails = (result.accounts || []).map(a => `Akun ${a.account}: ${a.error || a.status || 'tidak tersedia'}`).join(' • ');
+                throw new Error([result.error || `ElevenLabs gagal membuat audio (HTTP ${response.status}).`, accountDetails].filter(Boolean).join(' '));
             }
-            const audioParts = (result.segments || []).map(segment => base64ToBlob(segment.audioBase64, 'audio/mpeg'));
-            if (!audioParts.length) throw new Error('ElevenLabs tidak mengembalikan potongan audio.');
+            const audioParts = (result.segments || []).map(segment => {
+                if (!segment.audioBase64 || segment.audioBase64.length < 100) throw new Error(`Data audio akun ${segment.account || '?'} kosong atau tidak lengkap.`);
+                return base64ToBlob(segment.audioBase64, segment.mimeType || 'audio/mpeg');
+            });
+            if (!audioParts.length) throw new Error('Worker tidak mengembalikan potongan audio. Pastikan Worker versi terbaru sudah di-deploy.');
 
             const report = (result.accounts || [])
                 .filter(a => a.generatedCharacters > 0)
@@ -619,12 +625,21 @@
         }
 
         async function concatMp3BlobsToWav(blobs) {
-            if (blobs.length === 1) return blobs[0];
+            if (!Array.isArray(blobs) || !blobs.length) throw new Error('Tidak ada potongan MP3 untuk digabungkan.');
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) throw new Error('Browser tidak mendukung Web Audio API untuk memvalidasi dan menggabungkan audio.');
             const ctx = new AudioCtx();
             try {
                 const decoded = await Promise.all(blobs.map(async b => ctx.decodeAudioData(await b.arrayBuffer())));
                 const rate = decoded[0].sampleRate;
+                for (let index = 0; index < decoded.length; index++) {
+                    let peak = 0;
+                    for (let channel = 0; channel < decoded[index].numberOfChannels; channel++) {
+                        const samples = decoded[index].getChannelData(channel);
+                        for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+                    }
+                    if (!decoded[index].length || peak < 0.00001) throw new Error(`Potongan audio ke-${index + 1} terdeteksi kosong/senyap setelah decoding. Audio tidak akan disimpan sebagai hasil berhasil.`);
+                }
                 const channels = Math.max(...decoded.map(b => b.numberOfChannels));
                 const silenceFrames = Math.round(rate * 0.12);
                 const totalFrames = decoded.reduce((n,b) => n + b.length, 0) + silenceFrames * (decoded.length - 1);
@@ -948,8 +963,8 @@
                 a.download = `ngisisuara_${Date.now()}.${currentAudioBlob.type && currentAudioBlob.type.includes('mpeg') ? 'mp3' : 'wav'}`;
                 document.body.appendChild(a);
                 a.click();
-                window.URL.revokeObjectURL(url);
                 document.body.removeChild(a);
+                window.setTimeout(() => window.URL.revokeObjectURL(url), 60000);
             }
         });
 
@@ -1153,8 +1168,13 @@
                 }
 
                 if (wavBlob) {
+                    if (!(wavBlob instanceof Blob) || wavBlob.size < 128) throw new Error('File audio hasil terlalu kecil atau tidak valid.');
+                    if (provider === 'elevenlabs' && currentMode === 'single' && wavBlob.type !== 'audio/mpeg' && wavBlob.type !== 'audio/wav') throw new Error(`Format audio tidak dikenali: ${wavBlob.type || 'unknown'}.`);
                     currentAudioBlob = wavBlob;
-                    audioPlayer.src = URL.createObjectURL(wavBlob);
+                    if (window.__currentAudioObjectUrl) URL.revokeObjectURL(window.__currentAudioObjectUrl);
+                    window.__currentAudioObjectUrl = URL.createObjectURL(wavBlob);
+                    audioPlayer.src = window.__currentAudioObjectUrl;
+                    audioPlayer.load();
                     resultAndHistoryContainer.classList.remove('hidden'); statusMessage.classList.add('hidden'); audioControls.classList.remove('hidden');
                     resultContainer.classList.remove('flex', 'items-center', 'justify-center'); resultContainer.classList.add('block');
                     if (provider === 'elevenlabs' && currentMode === 'single' && window.__elevenPoolNotice) {
