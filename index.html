@@ -413,8 +413,8 @@
         // bukan di file HTML agar tidak terlihat oleh pengunjung website.
         const WORKER_API_BASE = "https://tools-ngisi-suara-api.dgmyrama.workers.dev";
         const CARTESIA_API_VERSION = "2026-08-14";
-        const GEMINI_TTS_MODEL = "gemini-2.5-flash-preview-tts";
-        const GEMINI_TEXT_MODEL = "gemini-2.5-flash-preview-05-20";
+        const GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
+        const GEMINI_TEXT_MODEL = "gemini-3.8-flash";
 
         function requireApiKey() {
             if (!WORKER_API_BASE || WORKER_API_BASE.includes("GANTI-DENGAN-URL-WORKER")) {
@@ -429,7 +429,9 @@
             const response = await fetch(WORKER_API_BASE.replace(/\/$/, '') + path, options);
             if (!response.ok) {
                 let detail = '';
-                try { const j = await response.clone().json(); detail = j.error || j.message || JSON.stringify(j); }
+                try { const j = await response.clone().json(); const e = j.error || j.message || j;
+                    detail = typeof e === 'string' ? e : (e.message || JSON.stringify(e));
+                    if (j.fallbackReason) detail += ' | ElevenLabs: ' + j.fallbackReason; }
                 catch { detail = await response.text(); }
                 throw new Error(detail || `HTTP ${response.status}`);
             }
@@ -542,7 +544,7 @@
                 const limit = Number(elevenUsage.character_limit || 0);
                 const remaining = Math.max(0, limit - used);
                 const reset = elevenUsage.next_character_count_reset_unix ? new Date(elevenUsage.next_character_count_reset_unix * 1000).toLocaleDateString('id-ID') : 'sesuai siklus akun';
-                elevenUsageInfo.textContent = `Paket: ${elevenUsage.tier || '—'} • Terpakai: ${used.toLocaleString('id-ID')} / ${limit.toLocaleString('id-ID')} • Perkiraan sisa: ${remaining.toLocaleString('id-ID')} kredit • Reset: ${reset}.`;
+                elevenUsageInfo.textContent = `Paket: ${elevenUsage.tier || '—'} • Terpakai: ${used.toLocaleString('id-ID')} / ${limit.toLocaleString('id-ID')} • Perkiraan sisa: ${remaining.toLocaleString('id-ID')} kredit • Reset: ${reset}. Sisa terbesar di satu akun: ${Math.max(0, ...(elevenUsage.accounts || []).filter(a => a.ok).map(a => a.character_limit - a.character_count)).toLocaleString('id-ID')} (batas naskah sekali generate).`;
             } catch (e) {
                 elevenUsageInfo.textContent = 'Kuota belum dapat dibaca: ' + e.message + '. Penggunaan tetap dibatasi oleh ElevenLabs.';
             }
@@ -965,8 +967,7 @@
                     } else {
                     const ttsPayload = {
                         contents: [{ parts: [{ text }] }],
-                        generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: v2vTargetVoice.value } } } },
-                        model: GEMINI_TTS_MODEL
+                        generationConfig: { responseModalities: ["AUDIO"], responseFormat: { audio: { mimeType: "AUDIO_L16", sampleRate: 24000 } }, speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: v2vTargetVoice.value } } } },
                     };
                     const ttsJson = await geminiRequest(GEMINI_TTS_MODEL, ttsPayload);
                     const audioData = ttsJson.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
@@ -1017,6 +1018,7 @@
             if (!requireApiKey()) return;
             let fullText = "", speechConfig = {}, lang = languageSelect.value, spd = speedMap[speedInput.value];
             let dialogItems = [];
+            let geminiParts = [];
             let vHist = "", voiceIdHist = "", dScript = "", wavBlob = null;
             const provider = providerSelect.value;
 
@@ -1027,7 +1029,8 @@
                 if (tInst==='iklan') tInst="Professional TV Announcer: Loud, Clear, Bold";
                 else if (tInst==='vlogging') tInst="YouTuber Vlog: High energy, casual";
                 else if (tInst==='natural') tInst="Natural, Clear";
-                fullText = provider === 'gemini' ? `Read in ${lang}. Tone: ${tInst}. Speed: ${spd}. Text: "${text}"` : text;
+                fullText = text;
+                geminiParts = [{ text, speech_metadata: { style: `${tInst}. Language: ${lang}. Speed: ${spd}` } }];
                 speechConfig = { voiceConfig: { prebuiltVoiceConfig: { voiceName: voiceSelect.value } } };
                 vHist = voiceSelect.options[voiceSelect.selectedIndex]?.text || voiceSelect.value; voiceIdHist = voiceSelect.value;
             } else {
@@ -1041,14 +1044,19 @@
                         const voiceLabel = l.querySelector('.voice-line-select').selectedOptions[0]?.text || v;
                         script += `${voiceLabel}: ${t}\n`;
                         voices.add(v); dialogItems.push({ voice: v, text: t });
+                        geminiParts.push({ text: t, speech_metadata: { speaker: v, style: `Language: ${lang}. Speed: ${spd}` } });
                     }
                 });
                 if (!script) return;
                 dScript = script;
-                fullText = provider === 'gemini'
-                    ? `Generate conversation in ${lang}. The speakers must speak ${spd}. Use distinct voices.\n\nScript:\n${script}`
-                    : script;
-                speechConfig = { multiSpeakerVoiceConfig: { speakerVoiceConfigs: Array.from(voices).map(v => ({ speaker: v, voiceConfig: { prebuiltVoiceConfig: { voiceName: v } } })) } };
+                fullText = script;
+                if (provider === 'gemini' && voices.size > 2) { updateStatus('Dialog Gemini maksimal 2 suara berbeda.', 'text-red-500 font-semibold'); return; }
+                if (voices.size === 1) {
+                    geminiParts.forEach(p => delete p.speech_metadata.speaker);
+                    speechConfig = { voiceConfig: { prebuiltVoiceConfig: { voiceName: Array.from(voices)[0] } } };
+                } else {
+                    speechConfig = { multiSpeakerVoiceConfig: { speakerVoiceConfigs: Array.from(voices).map(v => ({ speaker: v, voiceConfig: { prebuiltVoiceConfig: { voiceName: v } } })) } };
+                }
                 vHist = Array.from(voices).join(', '); voiceIdHist = Array.from(voices).join(',');
                 if (provider === 'cartesia') window.__cartesiaDialogItems = dialogItems;
             }
@@ -1082,9 +1090,8 @@
                     }
                 } else {
                     const result = await geminiRequest(GEMINI_TTS_MODEL, {
-                        contents: [{ parts: [{ text: fullText }] }],
-                        generationConfig: { responseModalities: ["AUDIO"], speechConfig },
-                        model: GEMINI_TTS_MODEL
+                        contents: [{ role: "user", parts: geminiParts }],
+                        generationConfig: { responseModalities: ["AUDIO"], responseFormat: { audio: { mimeType: "AUDIO_L16", sampleRate: 24000 } }, speechConfig }
                     });
                     const audioData = result.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
                     if (!audioData) throw new Error("Gemini tidak mengembalikan audio.");
@@ -1224,7 +1231,7 @@
             }
         }
         
-        function updateStatus(message, className) { statusMessage.textContent = message; statusMessage.className = className; statusMessage.classList.remove('hidden'); if (audioControls) audioControls.classList.add('hidden'); resultContainer.classList.remove('block'); resultContainer.classList.add('flex', 'items-center', 'justify-center'); }
+        function updateStatus(message, className) { statusMessage.textContent = message; statusMessage.className = className; statusMessage.classList.remove('hidden'); resultAndHistoryContainer.classList.remove('hidden'); if (audioControls) audioControls.classList.add('hidden'); resultContainer.classList.remove('block'); resultContainer.classList.add('flex', 'items-center', 'justify-center'); }
         function updateTTSUIState(isLoading) { generateBtn.disabled = isLoading; const isDialog = currentMode === 'dialog'; const isSTT = currentMode === 'stt'; if (!isDialog && !isSTT && currentMode !== 'v2v') refineBtn.disabled = isLoading; if (isLoading) { btnText.textContent = 'Memproses Audio...'; loadingSpinner.classList.remove('hidden'); } else { if (isDialog) btnText.textContent = 'Generate Dialog Audio'; else if (isSTT) btnText.textContent = 'Transkripsikan Audio'; else btnText.textContent = 'Generate Voice Over'; loadingSpinner.classList.add('hidden'); if (!isDialog && !isSTT && currentMode !== 'v2v') checkRefinementAvailability(); } }
         function hideConfirmationModal() { confirmationModal.classList.add('hidden'); confirmationModal.classList.remove('flex'); }
         function showConfirmationModal() { confirmationModal.classList.remove('hidden'); confirmationModal.classList.add('flex'); }
