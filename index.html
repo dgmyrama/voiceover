@@ -221,7 +221,12 @@
                     <textarea id="voText" rows="5" class="w-full p-4 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-xl text-slate-800 dark:text-gray-200 text-sm focus:ring-2 focus:ring-red-500 outline-none transition resize-y" placeholder="Ketik atau tempelkan teks narasi di sini..." oninput="checkRefinementAvailability()"></textarea>
                     
                     <div class="flex flex-col sm:flex-row justify-between items-center gap-4 mt-4">
-                        <p class="text-xs text-slate-400 dark:text-gray-500">💡 Maksimal ±2.000 karakter per proses agar hasil audio optimal.</p>
+                        <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+                            <p class="text-xs text-slate-400 dark:text-gray-500">💡 Maksimal ±2.000 karakter per proses agar hasil audio optimal.</p>
+                            <p class="text-xs font-semibold text-slate-600 dark:text-gray-300 whitespace-nowrap">
+                                Jumlah karakter: <span id="voCharCount" class="text-red-500 tabular-nums">0</span>
+                            </p>
+                        </div>
                         <button id="refineBtn" onclick="refineTextWithAI()" class="w-full sm:w-auto px-5 py-2.5 rounded-full text-xs font-bold transition flex items-center justify-center gap-2 bg-slate-200 dark:bg-gray-800 text-slate-400 dark:text-gray-500 cursor-not-allowed" disabled>
                             <svg id="refineSpinner" class="animate-spin h-4 w-4 text-current hidden" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
                             <span id="refineBtnText">✨ Sesuaikan & Terjemahkan Teks</span>
@@ -814,6 +819,16 @@
         }
 
         voText.addEventListener('input', updateElevenEstimate);
+        voText.addEventListener('input', updateVoCharacterCount);
+
+        function updateVoCharacterCount() {
+            const counter = document.getElementById('voCharCount');
+            if (!counter) return;
+            // Menghitung karakter Unicode, termasuk spasi dan baris baru.
+            counter.textContent = Array.from(voText.value).length.toLocaleString('id-ID');
+        }
+
+        updateVoCharacterCount();
         elevenModelSelect.addEventListener('change', updateElevenEstimate);
         languageSelect.addEventListener('change', async () => {
             if (providerSelect.value === 'cartesia') {
