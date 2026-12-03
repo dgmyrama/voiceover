@@ -227,6 +227,16 @@
                         </div>
                         <div id="elevenAllocationLegend" class="flex flex-wrap gap-2 text-[11px]"></div>
                         <div id="elevenAllocationText" class="max-h-48 overflow-y-auto rounded-lg border border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-3 text-xs leading-6 whitespace-pre-wrap break-words text-slate-700 dark:text-gray-200">Masukkan naskah untuk melihat pembagian akun.</div>
+                        <div class="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2 items-end rounded-lg bg-white/70 dark:bg-gray-900/50 p-3 border border-violet-100 dark:border-violet-900/50">
+                            <div><label for="elevenAssignAccount" class="block text-[11px] font-semibold mb-1">Akun tujuan untuk teks yang dipilih</label><select id="elevenAssignAccount" class="w-full rounded-lg border border-slate-300 dark:border-gray-700 bg-white dark:bg-gray-900 p-2 text-xs"></select></div>
+                            <button type="button" id="elevenAssignSelection" class="rounded-lg bg-violet-600 hover:bg-violet-700 text-white px-4 py-2 text-xs font-semibold">Pindahkan pilihan</button>
+                            <div class="sm:col-span-2 pt-2 border-t border-violet-100 dark:border-violet-900/50">
+                                <div class="flex justify-between gap-2 text-[11px] mb-1"><label for="elevenAllocationSlider" class="font-semibold">Atur batas pembagian dengan slider</label><span id="elevenAllocationSliderValue" class="tabular-nums">0 karakter</span></div>
+                                <input id="elevenAllocationSlider" type="range" min="0" max="0" value="0" step="1" class="w-full accent-violet-600" />
+                                <p class="text-[10px] text-slate-500">Slider mengalokasikan bagian awal naskah ke akun tujuan yang dipilih; batas digeser ke titik spasi terdekat.</p>
+                            </div>
+                            <p class="sm:col-span-2 text-[10px] text-slate-500">Atau blok teks langsung pada kotak naskah di atas, pilih akun tujuan, lalu klik Pindahkan pilihan. Pembagian manual akan digunakan saat Generate.</p>
+                        </div>
                         <div id="elevenAllocationDetails" class="space-y-1 text-[11px] text-slate-600 dark:text-gray-300"></div>
                         <p class="text-[10px] leading-relaxed text-slate-500 dark:text-gray-400">Warna ini adalah simulasi berdasarkan kuota terakhir yang terbaca, model, dan urutan akun. Hasil aktual dapat berubah jika kuota dipakai di tempat lain atau API menerapkan perhitungan berbeda. Batas aman potongan: 300 karakter.</p>
                     </div>
@@ -554,6 +564,53 @@
             updateElevenAllocationPreview();
         }
 
+        // Rentang manual disimpan berdasarkan posisi karakter di textarea.
+        let elevenManualRanges = [];
+        let elevenManualSource = '';
+        const elevenAccountColors = ['#15803d','#1d4ed8','#a16207','#9333ea','#be123c','#0f766e'];
+        function resetElevenManualIfSourceChanged(source) {
+            if (source !== elevenManualSource) { elevenManualSource = source; elevenManualRanges = []; }
+        }
+        function getElevenManualAllocations(source) {
+            const sorted = [...elevenManualRanges].filter(r => r.end > r.start).sort((a,b)=>a.start-b.start);
+            const result = []; let cursor = 0;
+            for (const r of sorted) {
+                if (r.start > cursor) result.push({account:null,text:source.slice(cursor,r.start)});
+                result.push({account:r.account,text:source.slice(r.start,r.end)}); cursor = r.end;
+            }
+            if (cursor < source.length) result.push({account:null,text:source.slice(cursor)});
+            return result.filter(x => x.text.length);
+        }
+        function assignElevenSelection() {
+            const source = String(voText.value || '').trim();
+            resetElevenManualIfSourceChanged(source);
+            const leadingTrim = (String(voText.value || '').match(/^\s*/) || [''])[0].length;
+            const start = Math.max(0, voText.selectionStart - leadingTrim), end = Math.max(0, voText.selectionEnd - leadingTrim);
+            if (start === end) { alert('Blok dulu kalimat atau paragraf yang ingin dipindahkan pada kotak naskah.'); return; }
+            const account = Number(document.getElementById('elevenAssignAccount').value);
+            if (!account) { alert('Pilih akun tujuan terlebih dahulu.'); return; }
+            elevenManualRanges = elevenManualRanges.filter(r => end <= r.start || start >= r.end);
+            elevenManualRanges.push({start,end,account});
+            elevenManualRanges.sort((a,b)=>a.start-b.start);
+            updateElevenAllocationPreview();
+        }
+        document.getElementById('elevenAssignSelection')?.addEventListener('click', assignElevenSelection);
+        const elevenAllocationSlider = document.getElementById('elevenAllocationSlider');
+        elevenAllocationSlider?.addEventListener('input', () => {
+            const source = String(voText.value || '').trim(); resetElevenManualIfSourceChanged(source);
+            let boundary = Math.max(0, Math.min(source.length, Number(elevenAllocationSlider.value) || 0));
+            if (boundary > 0 && boundary < source.length) {
+                const left = source.lastIndexOf(' ', boundary), right = source.indexOf(' ', boundary);
+                if (left >= 0 && (right < 0 || boundary-left <= right-boundary)) boundary = left;
+                else if (right >= 0) boundary = right;
+            }
+            const label = document.getElementById('elevenAllocationSliderValue');
+            if (label) label.textContent = `${boundary.toLocaleString('id-ID')} karakter`;
+            const account = Number(document.getElementById('elevenAssignAccount')?.value || 0);
+            elevenManualRanges = boundary > 0 && account ? [{start:0,end:boundary,account}] : [];
+            updateElevenAllocationPreview();
+        });
+
         // Simulasikan urutan alokasi yang sama dengan Worker V3 agar pengguna
         // dapat melihat bagian naskah yang kemungkinan diproses oleh tiap akun.
         function updateElevenAllocationPreview() {
@@ -584,6 +641,32 @@
                 return;
             }
 
+            resetElevenManualIfSourceChanged(source);
+            const slider = document.getElementById('elevenAllocationSlider');
+            if (slider) { slider.max = String(source.length); if (Number(slider.value) > source.length) slider.value = String(source.length); }
+            const accountSelect = document.getElementById('elevenAssignAccount');
+            if (accountSelect) {
+                const previous = accountSelect.value;
+                accountSelect.innerHTML = accounts.filter(a => a.ok === true).map(a => `<option value="${Number(a.account)}">Akun ${Number(a.account)}</option>`).join('');
+                if ([...accountSelect.options].some(o => o.value === previous)) accountSelect.value = previous;
+            }
+            const manualParts = getElevenManualAllocations(source);
+            const hasManual = elevenManualRanges.length > 0;
+            if (hasManual) {
+                const colorFor = account => elevenAccountColors[(Math.max(1,Number(account)||1)-1)%elevenAccountColors.length];
+                textBox.innerHTML = manualParts.map(part => {
+                    const color = part.account ? colorFor(part.account) : '#64748b';
+                    const bg = part.account ? color.replace(')',', .12)').replace('rgb','rgba') : 'rgba(148,163,184,.12)';
+                    return `<span style="color:${color};background:${bg};border-bottom:2px solid ${part.account?color:'#94a3b8'};border-radius:3px;">${String(part.text).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]))}</span>`;
+                }).join('');
+                const counts = {};
+                manualParts.forEach(part => { if(part.account) counts[part.account]=(counts[part.account]||0)+part.text.length; });
+                legend.innerHTML = Object.entries(counts).map(([a,n])=>`<span class="rounded-full px-2 py-1" style="background:rgba(59,130,246,.10);color:${colorFor(a)}">Akun ${a}: ${n.toLocaleString('id-ID')} karakter</span>`).join('') + `<span class="rounded-full px-2 py-1 bg-slate-200 dark:bg-gray-700">Otomatis: ${manualParts.filter(x=>!x.account).reduce((n,x)=>n+x.text.length,0).toLocaleString('id-ID')} karakter</span>`;
+                details.innerHTML = `<div class="font-semibold">${elevenManualRanges.length} bagian dipindahkan secara manual. Bagian lain tetap mengikuti alokasi otomatis.</div>`;
+                status.textContent = `Pembagian manual aktif • ${elevenManualRanges.length} pilihan`;
+                status.className = 'text-[11px] font-semibold text-violet-600';
+                return;
+            }
             const model = elevenModelSelect.value;
             const creditFactor = model === 'eleven_flash_v2_5' ? 0.5 : 1;
             const maxPerRequest = ({ eleven_v4: 10000, eleven_v4_turbo: 10000, eleven_multilingual_v2: 10000, eleven_flash_v2_5: 40000, eleven_v3: 5000 })[model] || 10000;
@@ -699,7 +782,10 @@
                     style: document.getElementById('elevenStyle').value,
                     speed: document.getElementById('elevenSpeed').value,
                     useSpeakerBoost: document.getElementById('elevenSpeakerBoost').checked,
-                    language: languageSelect.value
+                    language: languageSelect.value,
+                    allocations: (elevenManualSource === String(voText.value || '').trim() && elevenManualRanges.length)
+                        ? getElevenManualAllocations(String(text || '').trim()).map(part => ({ account: part.account, text: part.text }))
+                        : undefined
                 })
             });
             const contentType = response.headers.get('content-type') || '';
