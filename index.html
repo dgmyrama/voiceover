@@ -137,7 +137,8 @@
                         <p class="text-xs text-slate-500 dark:text-gray-400">Pilih penyedia AI untuk pembuatan dan pemrosesan suara.</p>
                     </div>
                     <select id="providerSelect" onchange="handleProviderChange()" class="w-full sm:w-64 p-3 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-xl text-slate-800 dark:text-gray-200 text-sm font-semibold focus:ring-2 focus:ring-red-500 outline-none">
-                        <option value="gemini">Google Gemini</option>
+                        <option value="gemini" selected>Google Gemini</option>
+                        <option value="google_ai_studio">Google AI Studio</option>
                         <option value="cartesia">Cartesia Sonic</option>
                         <option value="elevenlabs">ElevenLabs</option>
                     </select>
@@ -213,7 +214,7 @@
                         <label for="tone" class="block text-xs font-bold uppercase tracking-wider text-red-500 mb-2">3. Gaya / Tone Suara</label>
                         <select id="tone" class="w-full p-3.5 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-xl text-slate-800 dark:text-gray-200 text-sm font-medium focus:ring-2 focus:ring-red-500 outline-none transition cursor-pointer" onchange="checkRefinementAvailability()"></select>
                         <p id="toneHelp" class="mt-2 text-xs text-slate-500 dark:text-gray-400 leading-relaxed">Gaya suara menjadi arahan untuk AI. Hasil akhirnya tetap dipengaruhi karakter voice dan isi naskah.</p>
-                        <div class="mt-3 space-y-2" id="geminiStyleControls">
+                        <div class="mt-3 space-y-2" id="aiStudioStyleControls">
                             <label for="geminiStylePreset" class="block text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-gray-400">Preset gaya seperti AI Studio</label>
                             <select id="geminiStylePreset" class="w-full p-2.5 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-xl text-slate-800 dark:text-gray-200 text-xs">
                                 <option value="">Gunakan tone di atas saja</option>
@@ -232,7 +233,7 @@
                 <div class="p-5 bg-white dark:bg-gray-900/60 rounded-2xl border border-slate-200 dark:border-gray-800 shadow-sm">
                     <label for="voText" class="block text-xs font-bold uppercase tracking-wider text-red-500 mb-2">4. Naskah Skrip Voice Over</label>
                     <textarea id="voText" rows="5" class="w-full p-4 bg-slate-50 dark:bg-gray-900 border border-slate-200 dark:border-gray-800 rounded-xl text-slate-800 dark:text-gray-200 text-sm focus:ring-2 focus:ring-red-500 outline-none transition resize-y" placeholder="Ketik atau tempelkan teks narasi di sini..." oninput="checkRefinementAvailability()"></textarea>
-                    <div id="geminiExpressionPanel" class="hidden mt-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50 dark:bg-gray-900/70 p-3">
+                    <div id="aiStudioExpressionPanel" class="hidden mt-3 rounded-xl border border-slate-200 dark:border-gray-700 bg-slate-50 dark:bg-gray-900/70 p-3">
                         <div class="flex items-center justify-between gap-2 mb-2"><span class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-gray-400">Expression / tag ekspresi</span><span class="text-[10px] text-slate-400">Klik untuk sisipkan di posisi kursor</span></div>
                         <div id="geminiExpressionButtons" class="flex flex-wrap gap-1.5"></div>
                         <p class="mt-2 text-[10px] text-slate-400">Tag ditulis dalam bahasa Inggris dan ditempatkan di dalam naskah, misalnya <code>&lt;long pause&gt;</code> atau <code>&lt;whispering&gt;</code>. Gunakan seperlunya.</p>
@@ -913,13 +914,15 @@
             if (providerSelect && providerSelect.value === 'elevenlabs') {
                 return elevenVoiceList.map(v => ({ val: v.voice_id, label: `${v.name || 'Voice'}${v.category ? ' — ' + v.category : ''}` }));
             }
-            return voiceList;
+            if (providerSelect && providerSelect.value === 'google_ai_studio') return voiceList;
+            if (providerSelect && providerSelect.value === 'gemini') return legacyGeminiVoiceList;
+            return legacyGeminiVoiceList;
         }
 
         function refreshVoiceControls() {
             const activeVoices = getActiveVoiceList();
             let optionsHtml;
-            if (providerSelect && providerSelect.value === 'gemini') {
+            if (providerSelect && providerSelect.value === 'google_ai_studio') {
                 optionsHtml = geminiVoiceGroups.map(group => {
                     const options = group.voices.map(name => `<option value="${escapeHtml(name)}">${escapeHtml(name)}${geminiVoiceDescriptions[name] ? ' · ' + escapeHtml(geminiVoiceDescriptions[name]) : ''}</option>`).join('');
                     return `<optgroup label="${escapeHtml(group.group)}">${options}</optgroup>`;
@@ -950,7 +953,7 @@
                 ? 'Cartesia Sonic menerima arahan emosi untuk membantu prosodi. Natural membiarkan Sonic membaca emosi dari naskah.'
                 : providerSelect.value === 'elevenlabs'
                     ? 'ElevenLabs memakai pengaturan Stability, Similarity, Style, dan Speed di panel provider. Tone preset tetap menjadi panduan visual; pengaruh utamanya diatur melalui slider.'
-                    : 'Pilih karakter pembawaan untuk mengarahkan hasil suara Gemini.';
+                    : 'Google AI Studio memakai katalog voice, preset gaya, instruksi bebas, dan tag ekspresi.';
         }
 
         async function handleProviderChange() {
@@ -958,6 +961,8 @@
             updateGeminiControlsVisibility();
             const provider = providerSelect.value;
             const isCartesia = provider === 'cartesia';
+            const isAiStudio = provider === 'google_ai_studio';
+            const isClassicGemini = provider === 'gemini';
             const isEleven = provider === 'elevenlabs';
             cartesiaModelContainer.classList.toggle('hidden', !isCartesia);
             elevenControls.classList.toggle('hidden', !isEleven);
@@ -965,7 +970,9 @@
                 ? 'Cartesia digunakan untuk TTS, dialog multi-suara, transkripsi, dan Voice Changer. Refine Text tetap menggunakan Gemini.'
                 : isEleven
                     ? 'ElevenLabs digunakan untuk TTS dan dialog multi-suara. Transkripsi dan Refine Text tetap menggunakan Gemini.'
-                    : 'Gemini digunakan untuk TTS, dialog, transkripsi, voice-to-voice, dan Refine Text.';
+                    : isClassicGemini
+                        ? 'Google Gemini menggunakan daftar voice dan pengaturan tone versi sebelumnya.'
+                        : 'Google AI Studio digunakan untuk TTS dan dialog. Transkripsi dan Refine Text tetap menggunakan Gemini.';
             if (isCartesia) {
                 try { if (!cartesiaVoiceList.length) { voiceSelect.innerHTML = '<option>Memuat suara Cartesia...</option>'; await loadCartesiaVoices(); } else refreshVoiceControls(); }
                 catch (error) { refreshVoiceControls(); updateStatus('Gagal memuat suara Cartesia: ' + error.message, 'text-red-500 font-semibold'); }
@@ -987,6 +994,10 @@
         let cartesiaVoiceList = [];
 
         // Katalog suara berkelompok mengikuti kategori yang ditampilkan pada pemilih suara AI Studio.
+        const legacyGeminiVoiceList = [
+            {val:"Orus",label:"1. Pria Dewasa, Tegas (Orus)"},{val:"Puck",label:"2. Anak Laki / Remaja Ceria (Puck)"},{val:"Zephyr",label:"3. Wanita Dewasa, Pro (Zephyr)"},{val:"Leda",label:"4. Wanita Muda, Lembut (Leda)"},{val:"Charon",label:"5. Netral, Berita (Charon)"},{val:"Fenrir",label:"6. Pria, Berat/Dinamis (Fenrir)"},{val:"Umbriel",label:"7. Pria, Santai (Umbriel)"},{val:"Achernar",label:"8. Wanita, Hangat (Achernar)"},{val:"Laomedeia",label:"9. Wanita, Ceria (Laomedeia)"},{val:"Algieba",label:"10. Pria/Netral, Tenang (Algieba)"},{val:"Aoede",label:"11. Anak Perempuan (Aoede)"},{val:"Enceladus",label:"12. Pria, Berat & Dalam (Enceladus)"},{val:"Kore",label:"13. Wanita, Menenangkan (Kore)"},{val:"Callirrhoe",label:"14. Wanita, Unik/Quirky (Callirrhoe)"},{val:"Autonoe",label:"15. Wanita, Berbisik/ASMR (Autonoe)"},{val:"Iapetus",label:"16. Pria, Kasar/Rock (Iapetus)"},{val:"Despina",label:"17. Wanita, Profesional (Despina)"},{val:"Erinome",label:"18. Wanita, Tua/Bijak (Erinome)"},{val:"Algenib",label:"19. Pria, Cepat/Agresif (Algenib)"},{val:"Rasalgethi",label:"20. Pria, Klasik (Rasalgethi)"}
+        ];
+
         const geminiVoiceGroups = [
             { group: 'Tutor', voices: ['Bodi','Lumi','Sadaltager','Sola','Sulafat','Varo','Zephyr'] },
             { group: 'Commercial Voiceover', voices: ['Koda','Kore','Nika','Tavi','Zeno'] },
@@ -1046,15 +1057,19 @@
                 : speed === 5 ? 'Speak at a natural conversational pace.'
                 : speed <= 7 ? 'Speak moderately briskly while keeping every word clear.'
                 : 'Speak quickly and energetically, but keep the words intelligible.';
-            const presetKey = document.getElementById('geminiStylePreset')?.value || '';
-            const presets = {
-                whisper: 'Whisper quietly, with a soft intimate breathy delivery.',
-                friendly: 'Warm and neutral delivery with subtle micro-pauses; sound friendly and approachable.',
-                narration: 'Use commanding narration, rich vocal modulation, and dramatic pauses.',
-                promote: 'Use high energy, confident promotional delivery, and elongated vowels on key emphasis.'
-            };
-            const custom = (document.getElementById('geminiStylePrompt')?.value || '').trim();
-            return [`Speak in ${language === 'Indonesia' ? 'Indonesian' : language}.`, `Delivery: ${tone}.`, presets[presetKey] || '', pace, custom ? `Additional direction: ${custom}` : ''].filter(Boolean).join(' ');
+            const isAiStudio = providerSelect.value === 'google_ai_studio';
+            if (isAiStudio) {
+                const presetKey = document.getElementById('geminiStylePreset')?.value || '';
+                const presets = {
+                    whisper: 'Whisper quietly, with a soft intimate breathy delivery.',
+                    friendly: 'Warm and neutral delivery with subtle micro-pauses; sound friendly and approachable.',
+                    narration: 'Use commanding narration, rich vocal modulation, and dramatic pauses.',
+                    promote: 'Use high energy, confident promotional delivery, and elongated vowels on key emphasis.'
+                };
+                const custom = (document.getElementById('geminiStylePrompt')?.value || '').trim();
+                return [`Speak in ${language === 'Indonesia' ? 'Indonesian' : language}.`, `Delivery: ${tone}.`, presets[presetKey] || '', pace, custom ? `Additional direction: ${custom}` : ''].filter(Boolean).join(' ');
+            }
+            return [`Speak in ${language === 'Indonesia' ? 'Indonesian' : language}.`, `Delivery: ${tone}.`, pace].filter(Boolean).join(' ');
         }
 
         // DOM Refs
@@ -1155,9 +1170,9 @@
             });
         }
         function updateGeminiControlsVisibility() {
-            const isGemini = providerSelect.value === 'gemini';
-            document.getElementById('geminiStyleControls')?.classList.toggle('hidden', !isGemini);
-            document.getElementById('geminiExpressionPanel')?.classList.toggle('hidden', !isGemini || currentMode !== 'single');
+            const isAiStudio = providerSelect.value === 'google_ai_studio';
+            document.getElementById('aiStudioStyleControls')?.classList.toggle('hidden', !isAiStudio);
+            document.getElementById('aiStudioExpressionPanel')?.classList.toggle('hidden', !isAiStudio || currentMode !== 'single');
         }
 
         voText.addEventListener('input', updateElevenEstimate);
@@ -1440,7 +1455,7 @@
                 if (!script) return;
                 dScript = script;
                 fullText = script;
-                if (provider === 'gemini' && voices.size > 2) { updateStatus('Dialog Gemini maksimal 2 suara berbeda.', 'text-red-500 font-semibold'); return; }
+                if (provider === 'google_ai_studio' && voices.size > 2) { updateStatus('Dialog Gemini maksimal 2 suara berbeda.', 'text-red-500 font-semibold'); return; }
                 if (voices.size === 1) {
                     geminiParts.forEach(p => delete p.speech_metadata.speaker);
                     speechConfig = { voiceConfig: { prebuiltVoiceConfig: { voiceName: Array.from(voices)[0] } } };
@@ -1558,7 +1573,7 @@
             const item = loadHistory().find(i => i.id === id);
             if (!item) return;
             if (item.provider && providerSelect.value !== item.provider) {
-                providerSelect.value = item.provider;
+                providerSelect.value = item.provider === 'gemini' ? 'gemini' : item.provider;
                 await handleProviderChange();
             }
             if (!item.isDialog) {
@@ -1639,7 +1654,7 @@
         function hideConfirmationModal() { confirmationModal.classList.add('hidden'); confirmationModal.classList.remove('flex'); }
         function showConfirmationModal() { confirmationModal.classList.remove('hidden'); confirmationModal.classList.add('flex'); }
 
-        window.onload = () => { initVoiceSelect(); initToneSelect(); initGeminiExpressionButtons(); loadTheme(); handleProviderChange(); checkRefinementAvailability(); renderHistory(); if (loadHistory().length > 0) resultAndHistoryContainer.classList.remove('hidden'); }
+        window.onload = () => { initVoiceSelect(); initToneSelect(); initGeminiExpressionButtons(); loadTheme(); switchMode('single'); providerSelect.value = 'gemini'; handleProviderChange(); checkRefinementAvailability(); renderHistory(); if (loadHistory().length > 0) resultAndHistoryContainer.classList.remove('hidden'); }
     </script>
 </body>
 </html>
